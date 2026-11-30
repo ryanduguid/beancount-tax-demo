@@ -137,6 +137,28 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "quantity"):
             self.parse(OPEN + BUY + SELL.replace("-1 ABC", "-2 ABC"))
 
+    def test_invalid_postings_and_duplicate_openings_have_diagnostics(self):
+        cases = [
+            (OPEN + BUY.replace("1 ABC", "1000000000001 ABC"), "line 6: number exceeds"),
+            (OPEN + BUY.replace("-10 USD", "-10 EUR"), "only USD cost and cash"),
+            (OPEN + BUY.replace("-10 USD", "-10 USD @ 1 USD"), "USD postings cannot carry"),
+            (OPEN + BUY.replace("1 ABC", "0 ABC"), "quantity must be nonzero"),
+            (OPEN + BUY.replace("-10 USD", "-9 USD"), "purchase cost and USD cash"),
+            (OPEN + BUY + SELL.replace("@ 30 USD", "@ -30 USD"), "price and cost must be non-negative"),
+            (OPEN.splitlines(keepends=True)[0] + OPEN + BUY, "duplicate account opening"),
+        ]
+        for ledger, diagnostic in cases:
+            with self.subTest(ledger=ledger), self.assertRaisesRegex(ValueError, diagnostic):
+                self.parse(ledger)
+
+    def test_calculation_rejects_a_sale_before_acquisition(self):
+        client = OAClient(token=None)
+        skill = client.get_skill(client.start("example", "US")["skills_to_load"][0])
+        gain = self.parse(OPEN + BUY + SELL)[0]
+        gain["acquire_date"], gain["sell_date"] = gain["sell_date"], gain["acquire_date"]
+        with self.assertRaisesRegex(ValueError, "sale precedes acquisition"):
+            cap_gains_check.check(gain, skill)
+
     def test_explicit_cost_cannot_silently_bypass_fifo(self):
         second = '''2023-01-02 * "Second buy"
   Assets:Brokerage 1 ABC {20 USD}
